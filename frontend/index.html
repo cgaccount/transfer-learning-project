@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32-S3 模型生产车间 | 数据采集</title>
+    <style>
+        .container { max-width: 800px; margin: 20px auto; padding: 20px; }
+        .upload-area { 
+            border: 3px dashed #4CAF50; 
+            border-radius: 10px; 
+            padding: 40px; 
+            text-align: center; 
+            margin: 20px 0;
+            cursor: pointer;
+        }
+        .preview-section { display: flex; gap: 30px; margin: 20px 0; }
+        .preview-box { flex: 1; text-align: center; }
+        .preview-img { 
+            max-width: 100%; 
+            border: 1px solid #ddd; 
+            border-radius: 5px;
+            background: #f5f5f5;
+        }
+        .dimension-display { 
+            margin-top: 10px; 
+            color: #666;
+            font-family: monospace;
+        }
+        .label-selection { margin: 20px 0; }
+        .label-btn { 
+            padding: 10px 20px; 
+            margin: 5px; 
+            border: none; 
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        .label-a { background-color: #4CAF50; color: white; }
+        .label-b { background-color: #2196F3; color: white; }
+        .processing-msg { 
+            padding: 10px; 
+            background: #fff3cd; 
+            border-radius: 5px;
+            margin: 10px 0;
+            display: none;
+        }
+        #console { 
+            background: #f8f9fa; 
+            padding: 15px; 
+            border-left: 4px solid #007bff;
+            margin-top: 20px;
+            font-family: monospace;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📸 模型训练数据采集</h1>
+        <p>上传图片，系统将自动处理为适合ESP32-S3的格式（目标分辨率：96×96）</p>
+        
+        <!-- 上传区域 -->
+        <div class="upload-area" id="uploadArea">
+            <p>📁 <strong>点击或拖放上传图片</strong></p>
+            <p>支持 JPG, PNG 格式 | 建议尺寸大于 96×96</p>
+            <input type="file" id="fileInput" accept="image/*" style="display: none;">
+        </div>
+        
+        <!-- 处理状态 -->
+        <div class="processing-msg" id="processingMsg">
+            ⏳ 正在处理图片：调整尺寸、转换为灰度图...
+        </div>
+        
+        <!-- 预览对比 -->
+        <div class="preview-section">
+            <div class="preview-box">
+                <h3>原始图片</h3>
+                <img id="originalPreview" class="preview-img" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgZmlsbD0iI2VlZWVlZSI+PHJlY3Qgd2lkdGg9IjEwMCUiIGhlaWdodD0iMTAwJSIvPjx0ZXh0IHg9IjUwJSIgeT0iNTAlIiBkb21pbmFudC1iYXNlbGluZT0iY2VudHJhbCIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC1mYW1pbHk9ImFyaWFsIiBmb250LXNpemU9IjE0IiBmaWxsPSIjOTk5Ij5VcGxvYWQgSW1hZ2U8L3RleHQ+PC9zdmc+">
+                <div class="dimension-display" id="originalDimensions">尺寸: -- × --</div>
+            </div>
+            <div class="preview-box">
+                <h3>处理后 (96×96)</h3>
+                <canvas id="processedPreview" class="preview-img" width="96" height="96"></canvas>
+                <div class="dimension-display">目标尺寸: 96 × 96</div>
+            </div>
+        </div>
+        
+        <!-- 标签选择 -->
+        <div class="label-selection">
+            <h3>选择图片标签：</h3>
+            <button class="label-btn label-a" onclick="selectLabel('A')">🏷️ Class A</button>
+            <button class="label-btn label-b" onclick="selectLabel('B')">🏷️ Class B</button>
+            <span id="selectedLabel" style="margin-left: 15px; font-weight: bold;"></span>
+        </div>
+        
+        <!-- 提交按钮 -->
+        <button id="submitBtn" style="padding: 12px 30px; background: #4CAF50; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px;" disabled>
+            提交到训练管道
+        </button>
+        
+        <!-- 调试信息 -->
+        <div id="console">准备就绪。上传图片后，这里会显示数据处理详情...</div>
+    </div>
+    <script src="data_collector.js"></script>
+
+    <div style="margin-top: 50px; padding: 20px; border-top: 2px solid #eee;">
+        <h2>🚀 模型训练控制台</h2>
+        
+        <div id="trainingConsole" style="background: #f5f5f5; padding: 15px; border-radius: 5px; margin: 15px 0;">
+            <p id="trainingStatus">就绪，等待开始训练...</p>
+            <div id="trainingProgress" style="height: 20px; background: #ddd; border-radius: 10px; margin: 10px 0; overflow: hidden;">
+                <div id="progressBar" style="height: 100%; width: 0%; background: #4CAF50; transition: width 0.3s;"></div>
+            </div>
+            <p id="trainingStep">请先收集足够的数据（每类至少10张图片）</p>
+        </div>
+        
+        <button id="startTrainingBtn" onclick="startTraining()" style="padding: 12px 24px; background: #4CAF50; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px;">
+            🚀 开始MobileNetV2迁移学习
+        </button>
+
+    </div>
+
+    <!-- 模型验证区 -->
+<div style="margin-top: 50px; padding: 30px; border-top: 3px solid #6a11cb; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 10px; color: white;">
+    <h2 style="color: white; margin-bottom: 20px;">🔍 INT8模型验证测试区</h2>
+    <p style="margin-bottom: 25px;">使用TensorFlow.js TFLite在浏览器中直接运行ESP32-S3优化的INT8模型</p>
+    
+    <div style="background: rgba(255,255,255,0.1); padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+        <h3 style="color: white;">📥 步骤1：加载INT8 TFLite模型</h3>
+        <button id="loadModelBtn" onclick="loadTFLiteModel()" style="padding: 12px 24px; background: #00b09b; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; margin-right: 10px;">
+            ⬇️ 加载INT8模型
+        </button>
+        <span id="modelStatus" style="font-size: 14px;">模型未加载</span>
+    </div>
+    
+    <div style="background: rgba(255,255,255,0.1); padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+        <h3 style="color: white;">🖼️ 步骤2：上传测试图片</h3>
+        <input type="file" id="testFileInput" accept="image/*" style="display: none;" onchange="handleTestImageUpload(event)">
+        <button onclick="document.getElementById('testFileInput').click()" style="padding: 12px 24px; background: #ff9966; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; margin-right: 10px;">
+            📁 选择测试图片
+        </button>
+        <div style="margin-top: 10px; font-size: 14px; color: #ddd;">
+            ※ 图片会自动预处理为96×96 RGB，并进行标准化
+        </div>
+    </div>
+    
+    <div style="background: rgba(255,255,255,0.1); padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+        <h3 style="color: white;">🚀 步骤3：运行推理</h3>
+        <button id="runInferenceBtn" onclick="runInference()" style="padding: 12px 24px; background: #ff5e62; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px;" disabled>
+            🤖 运行推理
+        </button>
+        <div id="inferenceTimer" style="margin-top: 10px; font-size: 14px; display: none;">
+            ⏱️ 推理耗时: <span id="inferenceTime">0</span>ms
+        </div>
+    </div>
+    
+    <!-- 推理结果展示 -->
+    <div id="inferenceResult" style="background: white; color: #333; padding: 25px; border-radius: 8px; margin-top: 20px; display: none;">
+        <h3 style="color: #667eea; margin-bottom: 20px;">📊 推理结果</h3>
+        
+        <!-- 置信度条状图 -->
+        <div style="margin-bottom: 25px;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+                <div>
+                    <span style="background: #4CAF50; color: white; padding: 3px 8px; border-radius: 3px;">Class A</span>
+                    <span id="confidenceA" style="margin-left: 10px; font-weight: bold;">0%</span>
+                </div>
+                <div>
+                    <span style="background: #2196F3; color: white; padding: 3px 8px; border-radius: 3px;">Class B</span>
+                    <span id="confidenceB" style="margin-left: 10px; font-weight: bold;">0%</span>
+                </div>
+            </div>
+            
+            <!-- 置信度条 -->
+            <div style="height: 30px; background: #eee; border-radius: 15px; overflow: hidden; position: relative;">
+                <div id="confidenceBarA" style="height: 100%; width: 50%; background: #4CAF50; float: left; transition: width 0.5s;"></div>
+                <div id="confidenceBarB" style="height: 100%; width: 50%; background: #2196F3; float: left; transition: width 0.5s;"></div>
+            </div>
+        </div>
+        
+        <!-- 最终预测结果 -->
+        <div id="finalPrediction" style="text-align: center; padding: 20px; background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%); border-radius: 8px;">
+            <h4 id="predictionText" style="margin: 0; color: #333;">等待推理...</h4>
+            <div id="predictionConfidence" style="font-size: 14px; margin-top: 10px;"></div>
+        </div>
+        
+        <!-- 详细数据 -->
+        <div style="margin-top: 25px;">
+            <h4 style="color: #666;">详细数据</h4>
+            <pre id="resultDetails" style="background: #f8f9fa; padding: 15px; border-radius: 5px; font-size: 12px; max-height: 150px; overflow-y: auto;"></pre>
+        </div>
+        
+        <!-- ESP32-S3兼容性检查 -->
+        <div id="esp32Check" style="margin-top: 20px; padding: 15px; background: #e8f4fd; border-radius: 5px; border-left: 4px solid #2196F3; display: none;">
+            <h4 style="margin: 0 0 10px 0; color: #2196F3;">📱 ESP32-S3性能估算</h4>
+            <div id="compatibilityDetails" style="font-size: 14px;"></div>
+        </div>
+    </div>
+</div>
+
+<!-- 引入TensorFlow.js TFLite库 -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite@0.0.1-alpha.8/dist/tf-tflite.min.js"></script>
+</body>
+</html>
